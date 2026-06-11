@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Meme Generator</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: #1b1b1f;
+    color: #e8e8ea;
+    display: flex;
+    min-height: 100vh;
+  }
+  #sidebar {
+    width: 320px;
+    flex-shrink: 0;
+    padding: 20px;
+    background: #232329;
+    overflow-y: auto;
+    border-right: 1px solid #34343c;
+  }
+  #stage {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    position: relative;
+  }
+  h1 { font-size: 17px; margin: 0 0 16px; }
+  label { display: block; font-size: 12px; color: #b8b8c2; margin: 14px 0 4px; }
+  textarea, select {
+    width: 100%; background: #1b1b1f; border: 1px solid #44444f; color: #fff;
+    border-radius: 6px; padding: 9px 10px; font-size: 14px;
+  }
+  textarea { resize: vertical; }
+  select { cursor: pointer; }
+  button {
+    background: #6c8cff; color: #fff; border: none; border-radius: 6px;
+    padding: 11px 12px; font-size: 14px; font-weight: 600; cursor: pointer; width: 100%;
+    margin-top: 16px;
+  }
+  button.secondary { background: #3a3a44; margin-top: 8px; }
+  button:hover { filter: brightness(1.08); }
+  .hint { font-size: 11px; color: #7d7d88; line-height: 1.5; margin-top: 6px; }
+  .toggle { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #b8b8c2; margin-top: 14px; }
+  canvas { max-width: 100%; max-height: 90vh; border-radius: 6px; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+  .empty { color: #5d5d68; font-size: 14px; text-align: center; }
+
+  /* мобилка */
+  @media (max-width: 760px) {
+    body { flex-direction: column; }
+    #sidebar {
+      width: 100%;
+      border-right: none;
+      border-bottom: 1px solid #34343c;
+      order: 2;
+    }
+    #stage {
+      order: 1;
+      padding: 12px;
+    }
+    canvas { max-height: 60vh; }
+  }
+</style>
+</head>
+<body>
+<div id="sidebar">
+  <h1>🐱 Meme Generator</h1>
+
+  <label>Картинка (можно заменить свою)</label>
+  <input type="file" id="file" accept="image/*">
+
+  <label>Текст 1 (верхняя область)</label>
+  <textarea id="text0" rows="2">ВЕРХНИЙ ТЕКСТ</textarea>
+
+  <label>Текст 2 (нижняя область)</label>
+  <textarea id="text1" rows="2">НИЖНИЙ ТЕКСТ</textarea>
+
+  <label>Шрифт</label>
+  <select id="font">
+    <option value="Impact, Haettenschweiler, 'Arial Narrow Bold', sans-serif">Impact</option>
+    <option value="Arial, Helvetica, sans-serif">Arial</option>
+    <option value="'Arial Black', sans-serif">Arial Black</option>
+    <option value="'Comic Sans MS', 'Comic Sans', cursive">Comic Sans</option>
+    <option value="Georgia, 'Times New Roman', serif">Georgia</option>
+    <option value="'Courier New', monospace">Courier</option>
+    <option value="Verdana, Geneva, sans-serif">Verdana</option>
+  </select>
+
+  <div class="toggle">
+    <input type="checkbox" id="debug">
+    <label for="debug" style="margin:0">Показать рамки областей</label>
+  </div>
+
+  <button id="download">⬇️ Скачать мем</button>
+  <button id="reset" class="secondary">↺ Сбросить текст</button>
+  <p class="hint">Текст автоматически вписывается в заданные области. Картинка остаётся без текста.</p>
+</div>
+
+<div id="stage">
+  <canvas id="canvas" width="600" height="400"></canvas>
+  <div class="empty" id="emptyMsg">Загрузка…</div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const emptyMsg = document.getElementById('emptyMsg');
+const debugChk = document.getElementById('debug');
+const fontSel = document.getElementById('font');
+
+// зашитые области (в процентах от размера картинки) — снято в дебаг-режиме
+const REGIONS = [
+  { x: 1.79, y: 40.95, w: 96.42, h: 6.44 },   // блок 1 (верхний)
+  { x: 3.02, y: 89.13, w: 93.48, h: 10.40 },  // блок 2 (нижний)
+];
+
+const STYLE = {
+  color: '#000000',     // чёрный текст (фон областей белый)
+  stroke: '#ffffff',    // белая обводка
+  strokeRatio: 0.04,    // толщина обводки относительно размера шрифта
+  align: 'center',
+};
+
+let img = null;
+
+function loadImage(src){
+  img = new Image();
+  img.onload = () => {
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    emptyMsg.style.display = 'none';
+    render();
+  };
+  img.onerror = () => { emptyMsg.textContent = 'Загрузи картинку слева →'; };
+  img.src = src;
+}
+
+// дефолтный мем
+loadImage('cat.jpg');
+
+document.getElementById('file').addEventListener('change', e => {
+  const f = e.target.files[0];
+  if(!f) return;
+  const reader = new FileReader();
+  reader.onload = ev => loadImage(ev.target.result);
+  reader.readAsDataURL(f);
+});
+
+document.getElementById('text0').addEventListener('input', render);
+document.getElementById('text1').addEventListener('input', render);
+debugChk.addEventListener('change', render);
+fontSel.addEventListener('change', render);
+document.getElementById('reset').addEventListener('click', () => {
+  document.getElementById('text0').value = '';
+  document.getElementById('text1').value = '';
+  render();
+});
+
+function pxRect(region){
+  return {
+    x: region.x/100 * canvas.width,
+    y: region.y/100 * canvas.height,
+    w: region.w/100 * canvas.width,
+    h: region.h/100 * canvas.height,
+  };
+}
+
+// подбирает максимальный размер шрифта, при котором текст ещё влезает в рамку
+function fitFontSize(lines, boxW, boxH){
+  const fits = (size) => {
+    ctx.font = size + "px " + fontSel.value;
+    const totalH = size * 1.1 * lines.length;
+    let maxW = 0;
+    for(const l of lines) maxW = Math.max(maxW, ctx.measureText(l).width);
+    return maxW <= boxW && totalH <= boxH;
+  };
+  let lo = 6, hi = 1000;
+  if(!fits(lo)) return lo;
+  while(hi - lo > 1){
+    const mid = (lo + hi) >> 1;
+    if(fits(mid)) lo = mid; else hi = mid;
+  }
+  return lo;
+}
+
+function drawText(text, region){
+  if(!text.trim()) return;
+  const r = pxRect(region);
+  const lines = text.split('\n');
+  const size = fitFontSize(lines, r.w, r.h);
+
+  ctx.save();
+  ctx.font = size + "px " + fontSel.value;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = STYLE.align;
+  ctx.lineJoin = 'round';
+
+  const tx = r.x + r.w/2;
+  const lineH = size * 1.1;
+  const totalH = lineH * lines.length;
+  const startY = r.y + r.h/2 - totalH/2 + lineH/2;
+
+  lines.forEach((line, li) => {
+    const ly = startY + li * lineH;
+    const sw = size * STYLE.strokeRatio;
+    if(sw > 0){
+      ctx.strokeStyle = STYLE.stroke;
+      ctx.lineWidth = sw;
+      ctx.strokeText(line, tx, ly);
+    }
+    ctx.fillStyle = STYLE.color;
+    ctx.fillText(line, tx, ly);
+  });
+  ctx.restore();
+}
+
+function drawDebug(){
+  REGIONS.forEach((region, i) => {
+    const r = pxRect(region);
+    ctx.save();
+    ctx.strokeStyle = i === 0 ? '#6c8cff' : '#ff5d5d';
+    ctx.lineWidth = Math.max(2, canvas.width*0.003);
+    ctx.setLineDash([canvas.width*0.012, canvas.width*0.008]);
+    ctx.strokeRect(r.x, r.y, r.w, r.h);
+    ctx.restore();
+  });
+}
+
+function render(){
+  if(!img) return;
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.drawImage(img, 0, 0);
+  drawText(document.getElementById('text0').value, REGIONS[0]);
+  drawText(document.getElementById('text1').value, REGIONS[1]);
+  if(debugChk.checked) drawDebug();
+}
+
+document.getElementById('download').addEventListener('click', () => {
+  if(!img){ alert('Сначала загрузи картинку'); return; }
+  const wasDebug = debugChk.checked;
+  debugChk.checked = false;
+  render();
+  const a = document.createElement('a');
+  a.href = canvas.toDataURL('image/png');
+  a.download = 'meme.png';
+  a.click();
+  debugChk.checked = wasDebug;
+  render();
+});
+</script>
+</body>
+</html>
